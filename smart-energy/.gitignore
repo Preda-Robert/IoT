@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+runs/
+data/*.csv
+data/*.7z
+cloud/.env
+edge/.env

@@ -1,0 +1,2 @@
+# Only needed for --mqtt; the emulator itself uses the standard library.
+paho-mqtt==2.1.0

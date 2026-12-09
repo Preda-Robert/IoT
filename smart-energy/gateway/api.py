@@ -1,0 +1,69 @@
+"""REST API of the gateway: read the plugs' data and switch them from inside the house, without the cloud.
+
+    GET  /plugs                          every plug the gateway has heard from
+    GET  /plugs/{plug}/latest            last 10-second reading and relay state
+    GET  /plugs/{plug}/history?from=&to= per-minute summaries (last 24 h)
+    POST /plugs/{plug}/power             {"state": "ON" | "OFF" | "TOGGLE"}
+
+Interactive documentation: /docs
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Callable
+
+from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from .processing import Gateway, Message
+
+
+class PowerCommand(BaseModel):
+    state: str = Field(description="ON, OFF or TOGGLE", examples=["OFF"])
+
+
+def create_app(gateway: Gateway, publish: Callable[[Message], None]) -> FastAPI:
+    app = FastAPI(title="Smart-energy edge gateway")
+
+    @app.get("/plugs")
+    def list_plugs() -> list[dict]:
+        """Every plug the gateway has heard from, with its online and relay state."""
+        return gateway.list_plugs()
+
+    @app.get("/plugs/{plug}/latest")
+    def latest(plug: str) -> dict:
+        """The plug's last 10-second reading and relay state."""
+        try:
+            return gateway.latest(plug)
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from None
+
+    @app.get("/plugs/{plug}/history")
+    def history(plug: str,
+                start: Annotated[datetime | None, Query(alias="from")] = None,
+                end: Annotated[datetime | None, Query(alias="to")] = None) -> list[dict]:
+        """Per-minute summaries whose window ends in [from, to), at most the last 24 h.
+        A time without UTC offset is the gateway's local time; in a URL write + as %2B, or use Z."""
+        try:
+            return gateway.history(plug, local_time(start), local_time(end))
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from None
+
+    @app.post("/plugs/{plug}/power", status_code=202)
+    def power(plug: str, command: PowerCommand) -> dict:
+        """Switch the plug's relay. 202 = sent to the plug; the new state then shows in /latest."""
+        try:
+            message = gateway.command(plug, command.state)
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from None
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+        publish(message)
+        return {"plug": plug, "command": message.payload}
+
+    return app
+
+
+def local_time(time: datetime | None) -> datetime | None:
+    return time.astimezone() if time is not None and time.tzinfo is None else time

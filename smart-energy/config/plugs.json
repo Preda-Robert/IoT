@@ -1,0 +1,18 @@
+{
+  "start": "2026-11-16T00:00:00",
+  "speed": 120,
+  "sample_interval_s": 1,
+  "report_interval_s": 10,
+  "seed": 42,
+  "plugs": [
+    { "name": "fridge", "appliance": "fridge" },
+    { "name": "washing_machine", "appliance": "washing_machine" },
+    { "name": "dishwasher", "appliance": "dishwasher" },
+    { "name": "kettle", "appliance": "kettle" },
+    { "name": "tv", "appliance": "tv" },
+    { "name": "pc", "appliance": "pc" },
+    { "name": "laptop_charger", "appliance": "laptop_charger" },
+    { "name": "phone_charger", "appliance": "phone_charger" },
+    { "name": "air_fryer", "appliance": "air_fryer" }
+  ]
+}

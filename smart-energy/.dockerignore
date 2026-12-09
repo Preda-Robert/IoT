@@ -1,0 +1,5 @@
+runs/
+data/
+cloud/
+tests/
+**/__pycache__/
