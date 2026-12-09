@@ -3,5 +3,7 @@ __pycache__/
 runs/
 data/*.csv
 data/*.7z
+data/*.npz
 cloud/.env
 edge/.env
+.venv/

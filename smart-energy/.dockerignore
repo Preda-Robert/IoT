@@ -3,3 +3,4 @@ data/
 cloud/
 tests/
 **/__pycache__/
+.venv/

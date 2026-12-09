@@ -1,0 +1,27 @@
+{
+  "plugs": [
+    "fridge",
+    "washing_machine",
+    "dishwasher",
+    "kettle",
+    "tv",
+    "pc",
+    "laptop_charger",
+    "phone_charger",
+    "air_fryer"
+  ],
+  "scale_wh": [
+    21.804,
+    499.897,
+    479.066,
+    207.921,
+    24.406,
+    30.775,
+    15.216,
+    4.563,
+    294.788
+  ],
+  "slot_minutes": 15,
+  "lookback": 96,
+  "horizon": 96
+}

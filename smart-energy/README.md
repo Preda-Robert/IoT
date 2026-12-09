@@ -39,6 +39,14 @@ smart-energy/
 │   ├── __main__.py       MQTT loop + REST server around processing.py (python -m gateway ...)
 │   ├── requirements.txt  paho-mqtt, FastAPI, uvicorn
 │   └── Dockerfile
+├── forecasting/          day-ahead energy forecast per plug (M4): LSTM -> TFLite
+│   ├── features.py       model input from a plug's last 24 h (shared by training and the edge)
+│   ├── dataset.py        26 weeks of 15-minute history from the simulated household
+│   ├── evaluate.py       baselines and error metrics
+│   ├── predictor.py      runs the TFLite model with LiteRT (what the gateway will use)
+│   ├── train.py          python -m forecasting.train
+│   ├── requirements.txt  TensorFlow (training only), LiteRT
+│   └── models/           trained models, plug scales, test results
 ├── config/plugs.json     which plugs exist, simulation start, speed, seed
 ├── tests/                unit tests (python -m unittest)
 ├── Dockerfile            image for the emulator
@@ -151,6 +159,47 @@ offset, write `+` as `%2B` in the URL or use `Z`.
    plug, relay timeline, energy per plug, daily energy (7 days), grid voltage, edge→cloud traffic and its
    reduction, latest readings.
 
+### How the forecast works (`forecasting/`)
+
+Every forecast predicts one plug's energy for each quarter-hour of the next 24 h (96 values), from its energy
+over the last 24 h plus the time of day and whether each day is a weekend. One model serves all plugs.
+
+1. **Data** (`dataset.py`): 26 weeks of the simulated household (the same 9 plugs the live system runs),
+   integrated into 15-minute slots. Split by time: 20 weeks training, 4 validation, 4 test.
+2. **Model** (`train.py`): LSTM with 32 units -> 96 outputs, about 9,000 weights. Trained with Keras;
+   training stops when the validation error stops improving.
+3. **Edge export**: converted to TFLite as float32 (45 KB) and with int8 weights (23 KB). `predictor.py`
+   runs them with LiteRT, the TFLite runtime, single-threaded as on a Raspberry Pi core.
+4. **Evaluation** on the 28 test days, one forecast per day at midnight, against three baselines:
+
+   | Model | RMSE, household (Wh per 15 min) | Daily energy error | Size | Time per forecast |
+   |---|---|---|---|---|
+   | same time yesterday | 90.7 | 32.3 % | — | — |
+   | same time last week | 91.1 | 37.5 % | — | — |
+   | typical day (average weekday / weekend slot) | 64.8 | 26.8 % | — | — |
+   | LSTM, TFLite float32 | 66.2 | 27.0 % | 45 KB | 0.35 ms |
+   | LSTM, TFLite int8 weights | 66.1 | 27.3 % | 23 KB | 0.37 ms |
+
+   Full numbers per plug: `forecasting/models/results.json`.
+
+What the numbers say:
+- The LSTM is about 27 % better than repeating yesterday or last week, for every plug.
+- It is only as good as the typical day. The simulator draws each day's appliance use independently, so the last
+  24 h tell nothing about tomorrow beyond the weekday/weekend habit: the LSTM learns exactly that habit, and
+  nothing more is there to learn.
+- int8 weights halve the model at no loss in accuracy. Full int8 (activations too) is not used: TensorFlow 2.22
+  crashes quantizing the LSTM loop, and unrolling the 96 steps to avoid that makes the model 612 KB.
+- MAPE is in `results.json` but meaningless here: at night the household draws only a few Wh per slot, so
+  small absolute errors become hundreds of percent.
+
+Retrain (about 4 minutes on a laptop CPU), from `smart-energy/`:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\pip install -r gateway/requirements.txt -r forecasting/requirements.txt
+.venv\Scripts\python -m forecasting.train
+```
+
 ## Run it
 
 Requirements: Docker Desktop with Compose v2. For running Python outside docker: Python 3.11+ and
@@ -260,3 +309,5 @@ python -m gateway --mqtt localhost:1884        # only if the gateway container i
 ```bash
 python -m unittest -v
 ```
+
+The test of the trained TFLite models needs LiteRT; without it (e.g. outside the `.venv`) it is skipped.

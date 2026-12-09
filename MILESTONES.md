@@ -169,6 +169,16 @@ Forecasting (**B**)
 - "Justified alternative": Prophet/SARIMA cannot run as TFLite — compare them anyway and argue
   which model is the best edge trade-off (accuracy vs. size vs. latency vs. RAM).
 
+**Status — forecasting started** on branch `AI` in [`smart-energy/forecasting`](smart-energy/forecasting)
+(see its README section). Data: the simulated household instead of REFIT (26 weeks, 15-minute slots).
+- Done: dataset and time split; baselines (same time yesterday / last week, plus a typical-day profile);
+  LSTM (32 units, 24 h in -> 24 h out, one model for all plugs) trained with Keras; TFLite float32 (45 KB) and
+  int8-weights (23 KB) export, run with LiteRT at ~0.4 ms per forecast.
+- Result: LSTM RMSE ~27 % below yesterday/last week, but equal to the typical-day profile, because the simulated
+  days are independent of each other. Full int8 quantization of the LSTM fails in TF 2.22 (unrolled: 612 KB).
+- Open: SARIMA / Prophet comparison, RAM and latency in a 1 CPU / 1 GB container, running the forecaster on the
+  gateway, forecast-vs-actual on the dashboard.
+
 Scheduling (**C**)
 - Shiftable loads: washing machine, dishwasher (optionally EV charger / water heater).
 - Greedy scheduler first: move each predicted run into the cheapest feasible window
