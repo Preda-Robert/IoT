@@ -8,6 +8,8 @@ COPY gateway/requirements.txt gateway/
 RUN pip install --no-cache-dir -r gateway/requirements.txt
 
 COPY gateway ./gateway
+# The trained model and the code that builds its input.
+COPY forecasting ./forecasting
 
 ENTRYPOINT ["python", "-u", "-m", "gateway"]
-CMD ["--mqtt", "mosquitto:1883"]
+CMD ["--mqtt", "mosquitto:1883", "--history-file", "/data/quarter_hours.json"]

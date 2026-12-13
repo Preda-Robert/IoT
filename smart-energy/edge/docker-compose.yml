@@ -31,7 +31,9 @@ services:
     ports:
       - "8000:8000"  # REST API, docs at http://localhost:8000/docs
     environment:
-      TZ: ${TZ:-Europe/Bucharest}  # REST API times without UTC offset are in this zone
+      TZ: ${TZ:-Europe/Bucharest}  # REST API times without UTC offset, and the forecaster's time of day
+    volumes:
+      - gateway-data:/data  # 15-minute history for the forecaster, kept across restarts
     depends_on:
       mosquitto:
         condition: service_healthy
@@ -47,10 +49,11 @@ services:
     build: ..
     depends_on:
       gateway:
-        condition: service_healthy  # the gateway must be subscribed before the 24 h backfill starts
+        condition: service_healthy  # the gateway must be subscribed before the 8-day backfill starts
     environment:
       TZ: ${TZ:-Europe/Bucharest}
     restart: unless-stopped
 
 volumes:
   mosquitto-data:
+  gateway-data:

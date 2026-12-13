@@ -2,3 +2,5 @@
 # REST API
 fastapi==0.128.0
 uvicorn==0.40.0
+# Forecasting: the TFLite runtime (no TensorFlow on the gateway)
+ai-edge-litert==2.4.1

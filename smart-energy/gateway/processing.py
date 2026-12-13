@@ -5,7 +5,8 @@
     tele/<plug>/LWT      -> translate        -> upstream/plugs/<plug>/status   (retained)
     downstream/plugs/<plug>/power/set -> check -> cmnd/<plug>/POWER
 
-It also keeps each plug's latest reading and last 24 h of summaries for the REST API (api.py).
+It also keeps each plug's latest reading and last 24 h of summaries for the REST API (api.py), and the
+energy per 15 minutes of the last 8 days for the forecaster (forecast.py).
 """
 
 from __future__ import annotations
@@ -15,6 +16,11 @@ import threading
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+
+from .quarter_hours import QuarterHours
 
 MAX_PLUG_WATTS = 3680.0         # 16 A x 230 V: the most a household socket can deliver
 VOLTAGE_RANGE = (180.0, 260.0)  # outside this the reading is broken, not the grid
@@ -142,11 +148,12 @@ class TrafficStats:
 class Gateway:
     """Called from the MQTT thread (handle) and from the REST API threads, hence the lock."""
 
-    def __init__(self, window_s: int = 60, log=print):
+    def __init__(self, window_s: int = 60, log=print, quarter_hours: QuarterHours | None = None):
         self.window_s = window_s
         self.log = log
         self.stats = TrafficStats()
         self._plugs: dict[str, PlugState] = {}
+        self._quarter_hours = quarter_hours or QuarterHours()
         self._lock = threading.Lock()
 
     def handle(self, topic: str, payload: bytes) -> list[Message]:
@@ -157,6 +164,21 @@ class Gateway:
     def take_stats(self) -> dict:
         with self._lock:
             return self.stats.take()
+
+    # Forecaster ------------------------------------------------------------------------------
+
+    def forecast_history(self, plugs: list[str], start: datetime) -> np.ndarray | None:
+        """Wh per 15 minutes of the 7 days before `start`, (slots, plugs); None until that much is there."""
+        with self._lock:
+            return self._quarter_hours.history(plugs, start)
+
+    def history_days(self) -> float:
+        with self._lock:
+            return self._quarter_hours.days()
+
+    def save_quarter_hours(self, path: Path) -> None:
+        with self._lock:
+            self._quarter_hours.save(path)
 
     # REST API --------------------------------------------------------------------------------
 
@@ -235,7 +257,10 @@ class Gateway:
         summary = state.aggregator.add(reading)
         if summary is None:
             return []
-        state.history.append((datetime.fromisoformat(summary["Time"]), summary))
+        window_end = datetime.fromisoformat(summary["Time"])
+        state.history.append((window_end, summary))
+        self._quarter_hours.add(plug, window_end - timedelta(seconds=self.window_s),
+                                summary["power"] * self.window_s / 3600.0)
         outgoing = [Message(f"upstream/plugs/{plug}/energy", json.dumps(summary))]
         if state.relay_on is not None:
             # Repeat the relay state once per window, so the cloud always has a recent value.

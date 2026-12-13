@@ -181,8 +181,11 @@ Forecasting (**B**)
 - Result on 8 test weeks: the LSTM cuts the daily energy error of the washing machine by 26 % and of the
   dishwasher by 16 % against the typical day, equals it for habit-only appliances, and gains little per
   quarter-hour (the hour of a run stays uncertain). Full int8 quantization of the LSTM fails in TF 2.22.
-- Open: SARIMA / Prophet comparison, RAM and latency in a 1 CPU / 1 GB container, running the forecaster on the
-  gateway (needs 7 days of history there; it keeps 24 h now), forecast-vs-actual on the dashboard.
+- Runs on the gateway: it keeps 8 days of 15-minute energy per plug (saved across restarts), forecasts all plugs
+  every hour with the int8 model (~3.4 ms for 9 plugs), publishes `upstream/forecast` (bridged to the cloud) and
+  serves `GET /forecast`. The emulator backfills 8 days so a fresh stack forecasts right away.
+- Open: SARIMA / Prophet comparison, RAM and latency in a 1 CPU / 1 GB container, forecast-vs-actual on the
+  dashboard (the forecast reaches the cloud broker but is not stored in InfluxDB yet).
 
 Scheduling (**C**)
 - Shiftable loads: washing machine, dishwasher (optionally EV charger / water heater).

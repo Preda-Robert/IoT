@@ -10,8 +10,10 @@ from datetime import timedelta
 import uvicorn
 
 from gateway.api import create_app
+from gateway.forecast import EdgeForecaster
 from gateway.processing import Gateway, Message
 from tests.test_gateway import START, sensor_payload, state_payload
+from tests.test_gateway_forecast import StubModel
 
 # Talk to the test server directly, even if the machine has a proxy configured.
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -32,7 +34,8 @@ class GatewayApiTest(unittest.TestCase):
         listener = socket.socket()
         listener.bind(("127.0.0.1", 0))
         cls.base_url = f"http://127.0.0.1:{listener.getsockname()[1]}"
-        config = uvicorn.Config(create_app(cls.gateway, cls.published.append), log_level="warning")
+        cls.forecaster = EdgeForecaster(cls.gateway, StubModel(), log=lambda text: None)
+        config = uvicorn.Config(create_app(cls.gateway, cls.published.append, cls.forecaster), log_level="warning")
         cls.server = uvicorn.Server(config)
         cls.thread = threading.Thread(target=cls.server.run, kwargs={"sockets": [listener]}, daemon=True)
         cls.thread.start()
@@ -100,6 +103,21 @@ class GatewayApiTest(unittest.TestCase):
         self.assertEqual(self.request("/plugs/oven/power", {"state": "ON"})[0], 404)
         self.assertEqual(self.request("/plugs/kettle/power", {})[0], 422)
         self.assertEqual(self.published, [])
+
+    def test_forecast_needs_a_week_of_history(self):
+        status, body = self.request("/forecast")
+        self.assertEqual(status, 404)
+        self.assertIn("needs 7 days of history", body["detail"])
+
+    def test_forecast_is_served_once_made(self):
+        self.forecaster.latest = {"Time": "2026-11-16T12:00:00+02:00", "slot_minutes": 15,
+                                  "energy_wh": {"kettle": [1.0] * 96}}
+        try:
+            status, body = self.request("/forecast")
+        finally:
+            self.forecaster.latest = None
+        self.assertEqual(status, 200)
+        self.assertEqual(body["energy_wh"]["kettle"], [1.0] * 96)
 
 
 if __name__ == "__main__":

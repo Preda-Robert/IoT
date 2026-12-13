@@ -4,6 +4,7 @@
     GET  /plugs/{plug}/latest            last 10-second reading and relay state
     GET  /plugs/{plug}/history?from=&to= per-minute summaries (last 24 h)
     POST /plugs/{plug}/power             {"state": "ON" | "OFF" | "TOGGLE"}
+    GET  /forecast                       the latest 24 h forecast of every plug (made every hour)
 
 Interactive documentation: /docs
 """
@@ -16,6 +17,7 @@ from typing import Annotated, Callable
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from .forecast import EdgeForecaster
 from .processing import Gateway, Message
 
 
@@ -23,7 +25,8 @@ class PowerCommand(BaseModel):
     state: str = Field(description="ON, OFF or TOGGLE", examples=["OFF"])
 
 
-def create_app(gateway: Gateway, publish: Callable[[Message], None]) -> FastAPI:
+def create_app(gateway: Gateway, publish: Callable[[Message], None],
+               forecaster: EdgeForecaster | None = None) -> FastAPI:
     app = FastAPI(title="Smart-energy edge gateway")
 
     @app.get("/plugs")
@@ -61,6 +64,15 @@ def create_app(gateway: Gateway, publish: Callable[[Message], None]) -> FastAPI:
             raise HTTPException(400, str(error)) from None
         publish(message)
         return {"plug": plug, "command": message.payload}
+
+    @app.get("/forecast")
+    def forecast() -> dict:
+        """Energy per plug per 15 minutes for the 24 h from `Time`, in Wh; renewed every hour."""
+        if forecaster is None:
+            raise HTTPException(404, "forecasting is off")
+        if forecaster.latest is None:
+            raise HTTPException(404, f"no forecast yet: needs 7 days of history, has {gateway.history_days():.1f}")
+        return forecaster.latest
 
     return app
 

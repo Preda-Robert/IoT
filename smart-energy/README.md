@@ -36,14 +36,16 @@ smart-energy/
 ├── gateway/              the edge gateway program (runs on the Raspberry Pi)
 │   ├── processing.py     what it does with each message: check, aggregate, translate (no MQTT code)
 │   ├── api.py            REST API: read the plugs and switch them from inside the house
+│   ├── quarter_hours.py  energy per plug per 15 minutes over the last 8 days (the forecaster's input)
+│   ├── forecast.py       runs the day-ahead forecast every hour
 │   ├── __main__.py       MQTT loop + REST server around processing.py (python -m gateway ...)
-│   ├── requirements.txt  paho-mqtt, FastAPI, uvicorn
+│   ├── requirements.txt  paho-mqtt, FastAPI, uvicorn, LiteRT
 │   └── Dockerfile
 ├── forecasting/          day-ahead energy forecast per plug (M4): LSTM -> TFLite
 │   ├── features.py       model input from a plug's last 24 h (shared by training and the edge)
 │   ├── dataset.py        26 weeks of 15-minute history from the simulated household
 │   ├── evaluate.py       baselines and error metrics
-│   ├── predictor.py      runs the TFLite model with LiteRT (what the gateway will use)
+│   ├── predictor.py      runs the TFLite model with LiteRT (used by the gateway)
 │   ├── train.py          python -m forecasting.train
 │   ├── requirements.txt  TensorFlow (training only), LiteRT
 │   └── models/           trained models, plug scales, test results
@@ -117,6 +119,7 @@ The plugs only talk to the **house broker**. The **gateway** subscribes to it an
 | Report change only | sends the relay state when it changes (and once per minute alongside the summary), not every 10 s |
 | Protect (downstream) | forwards a cloud command to the plug only for a known plug and only `ON` / `OFF` / `TOGGLE` |
 | Manage | publishes its own traffic counters every minute (`upstream/gateway/stats`) |
+| Process (AI) | forecasts every plug's next 24 h every hour, with the TFLite model (see "How the forecast works") |
 
 | Gateway input (house broker) | Gateway output (house broker) |
 |---|---|
@@ -124,6 +127,7 @@ The plugs only talk to the **house broker**. The **gateway** subscribes to it an
 | `tele/<plug>/STATE` every 10 s | `upstream/plugs/<plug>/relay` on change (retained) |
 | `tele/<plug>/LWT` `Online`/`Offline` | `upstream/plugs/<plug>/status` `online`/`offline` (retained) |
 | `downstream/plugs/<plug>/power/set` | `cmnd/<plug>/POWER` |
+| (every hour, from its 15-minute history) | `upstream/forecast` (retained) |
 
 The **bridge** in `edge/mosquitto/mosquitto.conf` then connects the house broker to the cloud broker:
 everything under `upstream/` goes out as `home/house1/...`, and `home/house1/plugs/+/power/set` comes in as
@@ -142,9 +146,10 @@ so the plugs can be read and switched from inside the house, also while the clou
 | `GET /plugs/{plug}/latest` | last 10-second reading (same field names as the upstream summaries) and relay `on` |
 | `GET /plugs/{plug}/history?from=&to=` | per-minute summaries whose minute ends in [from, to); both optional |
 | `POST /plugs/{plug}/power` with `{"state": "OFF"}` | 202: command sent to the plug (`ON`, `OFF`, `TOGGLE`); 400 bad value; 404 unknown plug |
+| `GET /forecast` | the latest forecast (as on `upstream/forecast`); 404 until there are 7 days of history |
 
-History is the last 24 h, kept in memory: it starts empty when the gateway restarts (long-term storage is
-the cloud's job). Times without a UTC offset, e.g. `from=2026-12-03T08:00`, are the house's local time; with an
+The per-minute history is the last 24 h, kept in memory: it starts empty when the gateway restarts (long-term
+storage is the cloud's job). Times without a UTC offset, e.g. `from=2026-12-03T08:00`, are the house's local time; with an
 offset, write `+` as `%2B` in the URL or use `Z`.
 
 ### How the cloud works (`cloud/`)
@@ -213,6 +218,21 @@ What the numbers say:
 - The patterns were designed by us, so the model learns what we put in. They follow ordinary household
   behaviour, but this is a limitation of a simulated evaluation; real data (e.g. REFIT) would test it.
 
+**On the gateway** (`gateway/quarter_hours.py`, `gateway/forecast.py`), the model runs where the data is:
+1. Every per-minute summary adds its energy (mean power x 60 s) to the plug's 15-minute slot. The gateway keeps
+   8 days of slots and saves them in its Docker volume, so a restart does not wait a week for history again.
+   Minutes that are not newer than the last one counted are ignored, so the emulator's backfill after a restart
+   does not count the saved days twice.
+2. A minute after every full hour, once 7 days of history are there, it runs the int8 model with LiteRT for all
+   9 plugs (about 3.4 ms in total) and publishes the next 24 h, retained, on `upstream/forecast`:
+   `{"Time": "2026-12-13T22:00:00+02:00", "slot_minutes": 15, "inference_ms": 3.36, "energy_wh": {"fridge": [96 values], ...}}`.
+   The bridge forwards it to the cloud as `home/house1/forecast`; `GET /forecast` serves it in the house.
+3. Hourly, not once a day, because the model was trained on forecasts starting at every hour, and a fresh
+   forecast after a restart or a cloud outage is never more than an hour away.
+
+Example from the running stack: on Sunday 13 Dec the household had washed on Saturday and Sunday, and the
+22:00 forecast expected only 0.10 kWh from the washing machine in the next 24 h (average day: 0.34 kWh).
+
 Retrain (about 15 minutes on a laptop CPU), from `smart-energy/`:
 
 ```powershell
@@ -239,7 +259,8 @@ docker compose --profile simulator up -d --build
 ```
 
 Open **http://localhost:3000**. The dashboard is the home page and needs no login (admin: `admin` / `admin`).
-The plugs first backfill the last 24 h, then report every 10 s in real time; the cloud gets one summary per plug
+The plugs first backfill the last 8 days (so the gateway can forecast right away), then report every 10 s in real
+time; the cloud gets one summary per plug
 per minute.
 
 | Stack | Service | Image | Port on the host |
@@ -321,6 +342,8 @@ python -m gateway --mqtt localhost:1884        # only if the gateway container i
 | `--window 60` | aggregation window in seconds |
 | `--stats-interval 60` | how often to publish the traffic counters, in seconds |
 | `--http-port 8000` | port of the REST API |
+| `--model FILE` | TFLite forecasting model (default `forecasting/models/forecaster_int8.tflite`; `metadata.json` next to it) |
+| `--history-file FILE` | keep the 15-minute history in this file across restarts (the container uses `/data/quarter_hours.json`) |
 
 `config/plugs.json` lists the plugs. Appliance types: `fridge`, `washing_machine`, `dishwasher`, `kettle`,
 `tv`, `pc`, `laptop_charger`, `phone_charger`, `air_fryer`, `constant` (`{"name": "heater", "appliance": "constant", "watts": 1000}`). Optional per plug: `"relay_on": false`.

@@ -9,4 +9,5 @@ COPY emulator ./emulator
 COPY config ./config
 
 ENTRYPOINT ["python", "-u", "-m", "emulator"]
-CMD ["--mqtt", "mosquitto:1883", "--start", "now", "--backfill", "24h", "--speed", "1", "--quiet"]
+# 8 days of history first, so the gateway has the 7 days its forecaster needs right away.
+CMD ["--mqtt", "mosquitto:1883", "--start", "now", "--backfill", "8d", "--speed", "1", "--quiet"]
