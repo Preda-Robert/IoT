@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .features import HORIZON, LOOKBACK, SLOT_MINUTES, SLOTS_PER_DAY, input_features
+from .features import HISTORY, HISTORY_DAYS, HORIZON, SLOT_MINUTES, SLOTS_PER_DAY, Scales, input_features
 
 SAMPLE_S = 10
 
@@ -67,12 +67,13 @@ class Split:
 
 
 def split_days(history: EnergyHistory, validation_days: int, test_days: int) -> Split:
-    """Chronological split; day 0 is input only, since a forecast needs the previous 24 h."""
+    """Chronological split; the first week is input only, since a forecast needs the previous 7 days."""
     test_start = history.days - test_days
     validation_start = test_start - validation_days
-    if validation_start < 2:
+    if validation_start <= HISTORY_DAYS:
         raise ValueError(f"{history.days} days are too few for {validation_days} + {test_days} held-out days")
-    return Split(range(1, validation_start), range(validation_start, test_start), range(test_start, history.days))
+    return Split(range(HISTORY_DAYS, validation_start), range(validation_start, test_start),
+                 range(test_start, history.days))
 
 
 def output_starts(days: range, every_slots: int) -> list[int]:
@@ -80,14 +81,13 @@ def output_starts(days: range, every_slots: int) -> list[int]:
     return list(range(days.start * SLOTS_PER_DAY, days.stop * SLOTS_PER_DAY - HORIZON + 1, every_slots))
 
 
-def windows(history: EnergyHistory, scale: np.ndarray, starts: list[int]) -> tuple[np.ndarray, np.ndarray]:
-    """Model inputs (samples, LOOKBACK, features) and targets (samples, HORIZON), scaled, for every plug."""
+def windows(history: EnergyHistory, scales: Scales, starts: list[int]) -> tuple[np.ndarray, np.ndarray]:
+    """Model inputs (samples, STEPS, features) and targets (samples, HORIZON), scaled, for every plug."""
     inputs, targets = [], []
-    plug_count = len(history.plugs)
     for start in starts:
+        past = history.energy_wh[start - HISTORY:start]
         output_start = history.slot_time(start)
-        for plug in range(plug_count):
-            column = history.energy_wh[:, plug] / scale[plug]
-            inputs.append(input_features(column[start - LOOKBACK:start], output_start, plug, plug_count))
-            targets.append(column[start:start + HORIZON])
+        for plug in range(len(history.plugs)):
+            inputs.append(input_features(past, output_start, plug, scales))
+            targets.append(history.energy_wh[start:start + HORIZON, plug] / scales.slot_wh[plug])
     return np.stack(inputs), np.stack(targets).astype(np.float32)

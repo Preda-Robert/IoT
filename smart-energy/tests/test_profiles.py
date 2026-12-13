@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, datetime, timedelta
 
-from emulator.profiles import create_appliance
+from emulator.profiles import Household, create_appliance
 
 
 def daily_kwh(appliance, day: date, step_s: int = 10) -> float:
@@ -93,6 +93,50 @@ class ProfileTests(unittest.TestCase):
     def test_unknown_appliance_is_rejected(self):
         with self.assertRaises(ValueError):
             create_appliance("toaster", "toaster", seed=1)
+
+
+class HouseholdTests(unittest.TestCase):
+    DAYS = [date(2026, 1, 5) + timedelta(days=offset) for offset in range(365)]
+
+    def test_same_seed_gives_the_same_household(self):
+        day = date(2026, 6, 1)
+        self.assertEqual(Household(3).day(day), Household(3).day(day))
+        with self.assertRaises(ValueError):
+            Household(3).day(Household.EPOCH - timedelta(days=1))
+
+    def test_laundry_depends_on_the_previous_days(self):
+        household = Household(42)
+        days = [household.day(day) for day in self.DAYS]
+        after_a_wash, after_three_days_without = [], []
+        for index in range(3, len(days)):
+            if days[index].away or any(day.away for day in days[index - 3:index]):
+                continue
+            washed = bool(days[index].laundry_hours)
+            if days[index - 1].laundry_hours:
+                after_a_wash.append(washed)
+            elif not any(day.laundry_hours for day in days[index - 3:index]):
+                after_three_days_without.append(washed)
+        self.assertLess(sum(after_a_wash) / len(after_a_wash), 0.3)
+        self.assertGreater(sum(after_three_days_without) / len(after_three_days_without), 0.7)
+
+    def test_dishwasher_runs_a_few_times_a_week_when_someone_is_home(self):
+        household = Household(42)
+        days = [household.day(day) for day in self.DAYS]
+        runs_per_week = sum(len(day.dishwasher_hours) for day in days) / 52
+        self.assertGreater(runs_per_week, 3)
+        self.assertLess(runs_per_week, 6)
+        self.assertFalse(any(day.dishwasher_hours or day.laundry_hours for day in days if day.away))
+
+    def test_only_the_fridge_runs_while_away(self):
+        household = Household(42)
+        away_day = next(day for day in self.DAYS if household.day(day).away)
+        for kind in ("kettle", "tv", "pc", "laptop_charger", "phone_charger", "air_fryer", "washing_machine",
+                     "dishwasher"):
+            appliance = create_appliance(kind, kind, seed=42, household=household)
+            with self.subTest(kind=kind):
+                self.assertEqual(appliance.phases_for_day(away_day), [])
+        fridge = create_appliance("fridge", "fridge", seed=42, household=household)
+        self.assertGreater(daily_kwh(fridge, away_day), 0.4)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .node import SmartPlugNode
-from .profiles import create_appliance
+from .profiles import Household, create_appliance
 from .sensor import MeteringChip
 
 
@@ -41,6 +41,7 @@ def load_config(path: str | Path) -> SimulationConfig:
 def build_nodes(config: SimulationConfig) -> list[SmartPlugNode]:
     nodes = []
     names = set()
+    household = Household(config.seed)  # shared: trips away, laundry and dishes concern every plug
     for plug in config.plugs:
         name = plug.get("name")
         if not name or "/" in name or "+" in name or "#" in name:
@@ -49,7 +50,7 @@ def build_nodes(config: SimulationConfig) -> list[SmartPlugNode]:
             raise ValueError(f"duplicate plug name '{name}'")
         names.add(name)
         options = {key: value for key, value in plug.items() if key not in ("name", "appliance", "relay_on")}
-        appliance = create_appliance(plug.get("appliance", name), name, config.seed, **options)
+        appliance = create_appliance(plug.get("appliance", name), name, config.seed, household, **options)
         chip = MeteringChip(random.Random(f"{config.seed}:{name}:chip"))
         nodes.append(SmartPlugNode(name, appliance, chip, config.start,
                                    report_interval_s=config.report_interval_s,

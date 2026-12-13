@@ -169,15 +169,20 @@ Forecasting (**B**)
 - "Justified alternative": Prophet/SARIMA cannot run as TFLite — compare them anyway and argue
   which model is the best edge trade-off (accuracy vs. size vs. latency vs. RAM).
 
-**Status — forecasting started** on branch `AI` in [`smart-energy/forecasting`](smart-energy/forecasting)
-(see its README section). Data: the simulated household instead of REFIT (26 weeks, 15-minute slots).
-- Done: dataset and time split; baselines (same time yesterday / last week, plus a typical-day profile);
-  LSTM (32 units, 24 h in -> 24 h out, one model for all plugs) trained with Keras; TFLite float32 (45 KB) and
-  int8-weights (23 KB) export, run with LiteRT at ~0.4 ms per forecast.
-- Result: LSTM RMSE ~27 % below yesterday/last week, but equal to the typical-day profile, because the simulated
-  days are independent of each other. Full int8 quantization of the LSTM fails in TF 2.22 (unrolled: 612 KB).
+**Status — forecasting in progress** on branch `AI` in [`smart-energy/forecasting`](smart-energy/forecasting)
+(see its README section). Data: the simulated household instead of REFIT.
+- The emulator's household now has memory across days (laundry basket, dishwasher filling up, trips away), so
+  yesterday says something about tomorrow; before, every day was drawn independently and no model could beat
+  the average day.
+- Done: 2 years of 15-minute data with a time split; baselines (same time yesterday / last week, typical day);
+  LSTM (32 units, input = last 24 h in detail + daily totals of the last 7 days, output = next 24 h, one model
+  for all plugs, exponential output with Poisson loss); TFLite float32 (51 KB) and int8-weights (24 KB),
+  run with LiteRT at ~0.4 ms per plug.
+- Result on 8 test weeks: the LSTM cuts the daily energy error of the washing machine by 26 % and of the
+  dishwasher by 16 % against the typical day, equals it for habit-only appliances, and gains little per
+  quarter-hour (the hour of a run stays uncertain). Full int8 quantization of the LSTM fails in TF 2.22.
 - Open: SARIMA / Prophet comparison, RAM and latency in a 1 CPU / 1 GB container, running the forecaster on the
-  gateway, forecast-vs-actual on the dashboard.
+  gateway (needs 7 days of history there; it keeps 24 h now), forecast-vs-actual on the dashboard.
 
 Scheduling (**C**)
 - Shiftable loads: washing machine, dishwasher (optionally EV charger / water heater).

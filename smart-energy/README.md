@@ -83,19 +83,27 @@ Every simulated second, for each plug:
 
 Commands come back the other way: a `cmnd/<plug>/POWER` message (`ON`, `OFF`, `TOGGLE`) switches the relay.
 
-The simulated household (`config/plugs.json`), measured over 14 simulated days:
+The simulated household (`config/plugs.json`), averaged over 2 simulated years:
 
 | Plug | How it draws power | Average per day | Peak | Role for the optimizer |
 |---|---|---|---|---|
 | `fridge` | compressor cycles all day | 0.74 kWh | 260 W | base load, runs no matter what |
-| `washing_machine` | program: fill, heat 2 kW, wash, rinse, spin | 0.49 kWh | 2.2 kW | shiftable: can start later |
-| `dishwasher` | program with two 1.9 kW heating phases | 0.72 kWh | 2.1 kW | shiftable: can start later |
+| `washing_machine` | fill, heat 2 kW, wash, rinse, spin; runs when the laundry basket is full (~3 loads a week) | 0.34 kWh | 2.2 kW | shiftable: can start later |
+| `dishwasher` | two 1.9 kW heating phases; runs in the evening when full (~4 times a week) | 0.64 kWh | 2.1 kW | shiftable: can start later |
 | `kettle` | 2.2 kW for a few minutes | 0.30 kWh | 2.3 kW | short peak, not shiftable |
-| `air_fryer` | 1.5 kW preheat, then thermostat switches the element on/off | 0.19 kWh | 1.5 kW | peak at mealtimes, not shiftable |
-| `tv` | ~95 W in the evening, 0.8 W standby | 0.36 kWh | 130 W | fixed by habit; standby waste |
-| `pc` | PC + monitor, 60–260 W while used, 2 W when off | 0.39 kWh | 260 W | fixed by habit; standby waste |
-| `laptop_charger` | 60 W charging, tapering to 20 W | 0.13 kWh | 70 W | shiftable: charge when cheap |
+| `air_fryer` | 1.5 kW preheat, then thermostat switches the element on/off | 0.24 kWh | 1.5 kW | peak at mealtimes, not shiftable |
+| `tv` | ~95 W in the evening, 0.8 W standby | 0.28 kWh | 130 W | fixed by habit; standby waste |
+| `pc` | PC + monitor, 60–260 W while used, 2 W when off | 0.37 kWh | 260 W | fixed by habit; standby waste |
+| `laptop_charger` | 60 W charging, tapering to 20 W | 0.11 kWh | 70 W | shiftable: charge when cheap |
 | `phone_charger` | 18 W fast charge, tapering to 5 W | 0.02 kWh | 20 W | negligible: shows what is not worth optimizing |
+
+Most appliances follow daily habits: each usage time is a chance per day (e.g. the kettle at 7:00 on 90 % of
+weekdays). The `Household` in `profiles.py` adds what carries over from one day to the next, as in a real home:
+- **Laundry** piles up while someone is home (plus the suitcase after a trip) and is washed when the basket is
+  full: weekday evenings, or sooner and in the morning at weekends. After a wash yesterday the chance of a wash
+  today is ~15 %; after three days without one it is ~100 %.
+- **The dishwasher** fills with every day's meals (more at weekends) and runs in the evening when full.
+- **Trips** mostly start on a Saturday and last a few days (~5 % of days away); nothing but the fridge runs.
 
 ### How the edge works (`edge/`, `gateway/`)
 
@@ -161,38 +169,51 @@ offset, write `+` as `%2B` in the URL or use `Z`.
 
 ### How the forecast works (`forecasting/`)
 
-Every forecast predicts one plug's energy for each quarter-hour of the next 24 h (96 values), from its energy
-over the last 24 h plus the time of day and whether each day is a weekend. One model serves all plugs.
+Every forecast predicts one plug's energy for each quarter-hour of the next 24 h (96 values). One model serves
+all plugs. Its input covers the last 7 days: the plug's last 24 h quarter-hour by quarter-hour, the daily energy
+of the plug and of the whole household on each of the 7 days before (to see when the washing machine last ran,
+or that the house has been empty), the time of day and which days are weekends.
 
-1. **Data** (`dataset.py`): 26 weeks of the simulated household (the same 9 plugs the live system runs),
-   integrated into 15-minute slots. Split by time: 20 weeks training, 4 validation, 4 test.
-2. **Model** (`train.py`): LSTM with 32 units -> 96 outputs, about 9,000 weights. Trained with Keras;
-   training stops when the validation error stops improving.
-3. **Edge export**: converted to TFLite as float32 (45 KB) and with int8 weights (23 KB). `predictor.py`
+1. **Data** (`dataset.py`): 2 years of the simulated household (the same 9 plugs the live system runs),
+   integrated into 15-minute slots. Split by time: the first week is input only, then 87 weeks training,
+   8 validation, 8 test. Patterns that span days need many examples: with 26 weeks (50 washes) the LSTM
+   did not learn them.
+2. **Model** (`train.py`): LSTM with 32 units -> 96 outputs, about 11,000 weights. The output is exponential
+   with a Poisson loss, which suits energy that is never negative and mostly near zero; ReLU, linear and
+   softplus outputs were tried and biased the forecasts (see the comment in `build_model`). Training stops
+   when the validation error stops improving.
+3. **Edge export**: converted to TFLite as float32 (51 KB) and with int8 weights (24 KB). `predictor.py`
    runs them with LiteRT, the TFLite runtime, single-threaded as on a Raspberry Pi core.
-4. **Evaluation** on the 28 test days, one forecast per day at midnight, against three baselines:
+4. **Evaluation** on the 56 test days, one forecast per day at midnight, against three baselines:
 
-   | Model | RMSE, household (Wh per 15 min) | Daily energy error | Size | Time per forecast |
-   |---|---|---|---|---|
-   | same time yesterday | 90.7 | 32.3 % | — | — |
-   | same time last week | 91.1 | 37.5 % | — | — |
-   | typical day (average weekday / weekend slot) | 64.8 | 26.8 % | — | — |
-   | LSTM, TFLite float32 | 66.2 | 27.0 % | 45 KB | 0.35 ms |
-   | LSTM, TFLite int8 weights | 66.1 | 27.3 % | 23 KB | 0.37 ms |
+   | Model | RMSE, household (Wh per 15 min) | Daily energy error, household | Washing machine, Wh/day | Dishwasher, Wh/day | Size | Time per plug |
+   |---|---|---|---|---|---|---|
+   | same time yesterday | 85.4 | 50.0 % | 486 | 819 | — | — |
+   | same time last week | 81.7 | 61.8 % | 245 | 661 | — | — |
+   | typical day (average weekday / weekend slot) | 58.7 | 46.7 % | 320 | 525 | — | — |
+   | LSTM, TFLite float32 | 57.9 | 42.3 % | 236 | 439 | 51 KB | 0.37 ms |
+   | LSTM, TFLite int8 weights | 58.0 | 41.6 % | 235 | 439 | 24 KB | 0.37 ms |
 
-   Full numbers per plug: `forecasting/models/results.json`.
+   The washing machine and dishwasher columns are the mean error of the day's energy. Full numbers per plug:
+   `forecasting/models/results.json`.
 
 What the numbers say:
-- The LSTM is about 27 % better than repeating yesterday or last week, for every plug.
-- It is only as good as the typical day. The simulator draws each day's appliance use independently, so the last
-  24 h tell nothing about tomorrow beyond the weekday/weekend habit: the LSTM learns exactly that habit, and
-  nothing more is there to learn.
+- The LSTM beats the typical day where days depend on each other: the washing machine's daily energy error is
+  26 % lower, the dishwasher's 16 %. For appliances driven only by daily habits (kettle, TV, fridge) it equals
+  the typical day, which is the best possible there.
+- Per quarter-hour the gain is small (RMSE 58.7 -> 57.9). Knowing that laundry is due today says *whether* the
+  machine runs, not in *which* quarter-hour. A hand-made check on 26 weeks of data agrees: scaling the typical
+  day by the chance of a run given the days since the last one improved the household RMSE by only ~2 %.
+- The household's daily error is high for every model (> 40 %) because of trips: a day away uses a quarter of a
+  normal day, and the first day of a trip cannot be foreseen.
 - int8 weights halve the model at no loss in accuracy. Full int8 (activations too) is not used: TensorFlow 2.22
   crashes quantizing the LSTM loop, and unrolling the 96 steps to avoid that makes the model 612 KB.
 - MAPE is in `results.json` but meaningless here: at night the household draws only a few Wh per slot, so
   small absolute errors become hundreds of percent.
+- The patterns were designed by us, so the model learns what we put in. They follow ordinary household
+  behaviour, but this is a limitation of a simulated evaluation; real data (e.g. REFIT) would test it.
 
-Retrain (about 4 minutes on a laptop CPU), from `smart-energy/`:
+Retrain (about 15 minutes on a laptop CPU), from `smart-energy/`:
 
 ```powershell
 python -m venv .venv

@@ -36,10 +36,14 @@ def actual(energy_wh: np.ndarray, starts: list[int]) -> np.ndarray:
 
 
 def errors(actual_wh: np.ndarray, forecast_wh: np.ndarray, plugs: list[str]) -> dict:
-    """MAE and RMSE per plug and for the household total; MAPE only for the total, which is never zero."""
+    """Per plug and for the household total: MAE and RMSE per slot (when energy is used) and the error of
+    the day's energy (how much is used, e.g. whether the washing machine runs at all). MAPE only for the
+    total, which is never zero."""
     difference = forecast_wh - actual_wh
+    daily_difference = difference.sum(axis=1)
     result = {"plugs": {plug: {"mae_wh": float(np.mean(np.abs(difference[..., index]))),
-                               "rmse_wh": float(np.sqrt(np.mean(difference[..., index] ** 2)))}
+                               "rmse_wh": float(np.sqrt(np.mean(difference[..., index] ** 2))),
+                               "daily_mae_wh": float(np.mean(np.abs(daily_difference[:, index])))}
                         for index, plug in enumerate(plugs)}}
     total_actual = actual_wh.sum(axis=-1)
     total_difference = difference.sum(axis=-1)
