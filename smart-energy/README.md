@@ -30,6 +30,7 @@ smart-energy/
 │   ├── gpio.py           relay and status LED pins
 │   ├── node.py           one plug's firmware: sample, count energy, build Tasmota messages
 │   ├── simulation.py     simulated clock that ticks all plugs; applies on/off commands
+│   ├── user.py           simulated household member who follows schedule suggestions with probability p
 │   ├── sinks.py          where messages go: console, CSV file, MQTT broker
 │   ├── config.py         config/plugs.json -> list of plug nodes
 │   └── __main__.py       command line (python -m emulator ...)
@@ -38,18 +39,24 @@ smart-energy/
 │   ├── api.py            REST API: read the plugs and switch them from inside the house
 │   ├── quarter_hours.py  energy per plug per 15 minutes over the last 8 days (the forecaster's input)
 │   ├── forecast.py       runs the day-ahead forecast every hour
+│   ├── suggestions.py    turns each forecast into schedule suggestions (scheduling/)
 │   ├── __main__.py       MQTT loop + REST server around processing.py (python -m gateway ...)
 │   ├── requirements.txt  paho-mqtt, FastAPI, uvicorn, LiteRT
 │   └── Dockerfile
 ├── forecasting/          day-ahead energy forecast per plug (M4): LSTM -> TFLite
-│   ├── features.py       model input from a plug's last 24 h (shared by training and the edge)
-│   ├── dataset.py        26 weeks of 15-minute history from the simulated household
+│   ├── features.py       model input from the household's last 7 days (shared by training and the edge)
+│   ├── dataset.py        2 years of 15-minute history from the simulated household
 │   ├── evaluate.py       baselines and error metrics
 │   ├── predictor.py      runs the TFLite model with LiteRT (used by the gateway)
 │   ├── train.py          python -m forecasting.train
 │   ├── requirements.txt  TensorFlow (training only), LiteRT
 │   └── models/           trained models, plug scales, test results
+├── scheduling/           schedule suggestions for appliances that can wait (M4)
+│   ├── tariff.py         time-of-use price
+│   ├── scheduler.py      cheapest start per appliance from the forecast, under a power limit
+│   └── experiment.py     python -m scheduling.experiment: cost and peak with and without suggestions
 ├── config/plugs.json     which plugs exist, simulation start, speed, seed
+├── config/scheduling.json  tariff, power limit, appliances that can wait (and for how long)
 ├── tests/                unit tests (python -m unittest)
 ├── Dockerfile            image for the emulator
 ├── requirements.txt      paho-mqtt (emulator)
@@ -120,6 +127,7 @@ The plugs only talk to the **house broker**. The **gateway** subscribes to it an
 | Protect (downstream) | forwards a cloud command to the plug only for a known plug and only `ON` / `OFF` / `TOGGLE` |
 | Manage | publishes its own traffic counters every minute (`upstream/gateway/stats`) |
 | Process (AI) | forecasts every plug's next 24 h every hour, with the TFLite model (see "How the forecast works") |
+| Optimize | after every forecast, suggests cheaper starts for the appliances that can wait (see "How the schedule suggestions work") |
 
 | Gateway input (house broker) | Gateway output (house broker) |
 |---|---|
@@ -128,6 +136,7 @@ The plugs only talk to the **house broker**. The **gateway** subscribes to it an
 | `tele/<plug>/LWT` `Online`/`Offline` | `upstream/plugs/<plug>/status` `online`/`offline` (retained) |
 | `downstream/plugs/<plug>/power/set` | `cmnd/<plug>/POWER` |
 | (every hour, from its 15-minute history) | `upstream/forecast` (retained) |
+| (after every forecast) | `upstream/suggestions/<plug>` (retained); the household reads them on the house broker |
 
 The **bridge** in `edge/mosquitto/mosquitto.conf` then connects the house broker to the cloud broker:
 everything under `upstream/` goes out as `home/house1/...`, and `home/house1/plugs/+/power/set` comes in as
@@ -147,6 +156,7 @@ so the plugs can be read and switched from inside the house, also while the clou
 | `GET /plugs/{plug}/history?from=&to=` | per-minute summaries whose minute ends in [from, to); both optional |
 | `POST /plugs/{plug}/power` with `{"state": "OFF"}` | 202: command sent to the plug (`ON`, `OFF`, `TOGGLE`); 400 bad value; 404 unknown plug |
 | `GET /forecast` | the latest forecast (as on `upstream/forecast`); 404 until there are 7 days of history |
+| `GET /suggestions` | the latest suggestion per appliance that can wait (as on `upstream/suggestions/<plug>`) |
 
 The per-minute history is the last 24 h, kept in memory: it starts empty when the gateway restarts (long-term
 storage is the cloud's job). Times without a UTC offset, e.g. `from=2026-12-03T08:00`, are the house's local time; with an
@@ -239,6 +249,66 @@ Retrain (about 15 minutes on a laptop CPU), from `smart-energy/`:
 python -m venv .venv
 .venv\Scripts\pip install -r gateway/requirements.txt -r forecasting/requirements.txt
 .venv\Scripts\python -m forecasting.train
+```
+
+### How the schedule suggestions work (`scheduling/`, `gateway/suggestions.py`, `emulator/user.py`)
+
+The second half of "forecast usage and suggest schedules locally": the gateway tells the household when to run
+the appliances that can wait, so they use cheaper electricity without creating a new peak.
+
+**Tariff** (`config/scheduling.json`; illustrative time-of-use prices):
+
+| Band | Hours | Price |
+|---|---|---|
+| night | 23:00–07:00 | 0.70 RON/kWh |
+| day | 07:00–17:00 | 1.10 RON/kWh |
+| peak | 17:00–23:00 | 1.60 RON/kWh |
+
+**Appliances that can wait** (same file): the washing machine (may start up to 12 h later), the dishwasher
+(11 h) and the laptop charger (10 h), each with its energy per 15 minutes over one run. A test checks these
+profiles against the emulated programs.
+
+**Every hour, after the forecast** (`scheduler.py`), for each of them:
+1. Is a run expected in the next 24 h? The forecast must hold at least 30 % of one run's energy; otherwise
+   there is nothing to suggest.
+2. When would it usually run? Where the forecast's energy over one run's duration is highest.
+3. Every start from then until the allowed delay is priced. Starts that would push the expected household
+   power over the **2,500 W limit** in any quarter-hour are left out. The expected power is the forecast of
+   everything else plus the runs already suggested, which the scheduler remembers until they are over, also
+   across hours. Otherwise the washing machine (moved at 18:00) and the dishwasher (moved at 21:00) would both
+   be sent to 23:00 and make a new peak.
+4. The cheapest allowed start, if it saves at least 0.01 RON, is published on `upstream/suggestions/<plug>`:
+   `{"Time", "plug", "currency", "usual_start", "start", "cost_usual", "cost", "saving"}`, or `"start": null`.
+
+**The simulated user** (`emulator/user.py`, `--accept P`): when a washing machine, dishwasher or laptop-charger
+run is about to start and a suggestion for it is current (later than now, at most 12 h away), the user follows
+it with probability *p*: the run starts at the suggested time instead, like pressing the delay-start button.
+The emulator logs each decision. In docker compose the user follows 60 % of suggestions.
+
+**Outcome** (`python -m scheduling.experiment`): the whole edge loop in one process (household, hourly
+forecast with the TFLite model, scheduler, user), 4 weeks from 2027-01-04 (after the forecaster's training
+data). The same household (same days, runs and trips) is replayed for every *p*:
+
+| *p* (suggestions followed) | Cost | Saving | Energy at peak price | Highest 15-min power | Average daily highest | Runs moved |
+|---|---|---|---|---|---|---|
+| 0 | 107.65 RON | — | 41.9 kWh | 2,466 W | 1,341 W | 0 of 45 |
+| 0.3 | 101.41 RON | 6.24 (−6 %) | 35.2 kWh | 2,589 W | 1,386 W | 17 of 46 |
+| 0.6 | 97.52 RON | 10.13 (−9 %) | 31.0 kWh | 2,237 W | 1,424 W | 29 of 46 |
+| 0.9 | 91.89 RON | 15.76 (−15 %) | 25.2 kWh | 2,237 W | 1,431 W | 39 of 45 |
+
+What the numbers say:
+- Following suggestions cuts the bill roughly in proportion to how often they are followed; for the three
+  appliances that can wait, the cost falls by 40 % at *p* = 0.9 (39.76 -> 24.00 RON).
+- The month's highest quarter-hour does not rise at *p* = 0.6 and 0.9 (it falls), thanks to the power limit.
+  At *p* = 0.3 it rose once: the limit works on the forecast, which cannot foresee a random kettle boil.
+- The average daily highest quarter-hour rises by up to 7 %, because moved heating runs gather in the cheap
+  hours. A stricter limit would trade savings for flatter evenings.
+- Energy stays the same (83.0 kWh), so the saving comes from timing, not from using less; at *p* = 0.9,
+  0.4 kWh is missing, most likely a run moved past the end of the 4 weeks.
+- 4 weeks are a short sample; `--weeks 8` (and other seeds) give firmer numbers for the report.
+
+```powershell
+.venv\Scripts\python -m scheduling.experiment            # about 40 s; writes scheduling/results.json
 ```
 
 ## Run it
@@ -334,6 +404,7 @@ python -m gateway --mqtt localhost:1884        # only if the gateway container i
 | `--mqtt HOST[:PORT]` | publish to an MQTT broker |
 | `--csv FILE` | write every reading to a CSV file |
 | `--quiet` | do not print readings |
+| `--accept 0.6` | chance that the simulated user follows a schedule suggestion from the gateway (needs `--mqtt`; default 0) |
 | `--config FILE` | other plug setup (default `config/plugs.json`) |
 
 | Gateway option | Meaning |

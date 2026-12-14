@@ -184,8 +184,18 @@ Forecasting (**B**)
 - Runs on the gateway: it keeps 8 days of 15-minute energy per plug (saved across restarts), forecasts all plugs
   every hour with the int8 model (~3.4 ms for 9 plugs), publishes `upstream/forecast` (bridged to the cloud) and
   serves `GET /forecast`. The emulator backfills 8 days so a fresh stack forecasts right away.
-- Open: SARIMA / Prophet comparison, RAM and latency in a 1 CPU / 1 GB container, forecast-vs-actual on the
-  dashboard (the forecast reaches the cloud broker but is not stored in InfluxDB yet).
+- Scheduling (`smart-energy/scheduling`, gateway `suggestions.py`): time-of-use tariff (night / day / peak) and
+  appliances that can wait (washing machine, dishwasher, laptop charger) in `config/scheduling.json`. After every
+  forecast the gateway suggests the cheapest start within each appliance's allowed delay, keeping the expected
+  household power under 2,500 W and counting runs it already moved; published on `upstream/suggestions/<plug>`
+  and `GET /suggestions`.
+- User simulation (`emulator/user.py`, `--accept p`): the household follows a suggestion with probability p and
+  the run really moves. Offline experiment (`python -m scheduling.experiment`, 4 weeks, same household for
+  every p): cost -6 % / -9 % / -15 % for p = 0.3 / 0.6 / 0.9 (shiftable appliances -40 % at p = 0.9), the month's
+  highest quarter-hour does not rise at p >= 0.6, the average daily highest rises up to 7 %.
+- Open: SARIMA / Prophet comparison, RAM and latency in a 1 CPU / 1 GB container, forecast-vs-actual and the
+  suggestions on the dashboard (both reach the cloud broker but are not stored in InfluxDB yet), longer
+  experiment runs for the report.
 
 Scheduling (**C**)
 - Shiftable loads: washing machine, dishwasher (optionally EV charger / water heater).

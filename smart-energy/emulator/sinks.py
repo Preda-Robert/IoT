@@ -80,14 +80,18 @@ class MqttSink(Sink):
 
     tele/<plug>/SENSOR and tele/<plug>/STATE every telemetry period, stat/<plug>/POWER
     (retained) on relay changes, tele/<plug>/LWT Online/Offline (retained). Payloads
-    arriving on cmnd/<plug>/POWER are handed to on_command(plug, payload).
+    arriving on cmnd/<plug>/POWER are handed to on_command(plug, payload); with on_suggestion,
+    the gateway's upstream/suggestions/<plug> messages go to on_suggestion(plug, payload)
+    (the simulated user reading its app).
     """
 
     def __init__(self, host: str, port: int, plugs: list[str],
-                 on_command: Callable[[str, str], None] | None = None, connect_timeout_s: float = 60.0):
+                 on_command: Callable[[str, str], None] | None = None, connect_timeout_s: float = 60.0,
+                 on_suggestion: Callable[[str, str], None] | None = None):
         import paho.mqtt.client as mqtt  # only needed when publishing, keeps local runs dependency-free
 
         self.on_command = on_command
+        self.on_suggestion = on_suggestion
         self._clients = {}
         for plug in plugs:
             client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"plug-{plug}")
@@ -106,12 +110,18 @@ class MqttSink(Sink):
             # Subscribing here re-subscribes automatically after a reconnect.
             client.publish(f"tele/{plug}/LWT", "Online", qos=1, retain=True)
             client.subscribe(f"cmnd/{plug}/POWER", qos=1)
+            if self.on_suggestion is not None:
+                client.subscribe(f"upstream/suggestions/{plug}", qos=1)
         return on_connect
 
     def _make_on_message(self, plug: str):
         def on_message(client, userdata, message):
-            if self.on_command is not None:
-                self.on_command(plug, message.payload.decode("utf-8", errors="replace"))
+            payload = message.payload.decode("utf-8", errors="replace")
+            if message.topic.startswith("upstream/suggestions/"):
+                if self.on_suggestion is not None:
+                    self.on_suggestion(plug, payload)
+            elif self.on_command is not None:
+                self.on_command(plug, payload)
         return on_message
 
     def on_reading(self, reading: Reading) -> None:

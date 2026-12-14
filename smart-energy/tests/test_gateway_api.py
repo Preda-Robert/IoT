@@ -109,6 +109,11 @@ class GatewayApiTest(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertIn("needs 7 days of history", body["detail"])
 
+    def test_suggestions_follow_the_first_forecast(self):
+        status, body = self.request("/suggestions")
+        self.assertEqual(status, 404)
+        self.assertIn("first forecast", body["detail"])
+
     def test_forecast_is_served_once_made(self):
         self.forecaster.latest = {"Time": "2026-11-16T12:00:00+02:00", "slot_minutes": 15,
                                   "energy_wh": {"kettle": [1.0] * 96}}

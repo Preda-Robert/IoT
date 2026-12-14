@@ -10,8 +10,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .config import build_nodes, load_config
+from .profiles import ProgramAppliance
 from .simulation import Simulation
 from .sinks import ConsoleSink, CsvSink, MqttSink, Sink
+from .user import SimulatedUser
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config" / "plugs.json"
 DURATION_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
@@ -51,10 +53,15 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--mqtt", type=parse_broker, metavar="HOST[:PORT]", help="publish to this MQTT broker")
     parser.add_argument("--csv", type=Path, metavar="FILE", help="also write every reading (with ground truth) to a CSV file")
     parser.add_argument("--quiet", action="store_true", help="do not print readings")
+    parser.add_argument("--accept", type=float, default=0.0, metavar="P",
+                        help="chance (0-1) that the simulated user follows a schedule suggestion from the gateway "
+                             "(needs --mqtt; default 0: never)")
     return parser.parse_args(argv)
 
 
 def print_summary(simulation: Simulation, stream) -> None:
+    if simulation.user is not None:
+        print(f"\nsuggestions followed: {simulation.user.accepted} of {simulation.user.offered} runs", file=stream)
     print("\nplug              measured kWh   true kWh   error", file=stream)
     for node in simulation.nodes.values():
         measured, true = node.energy.total_kwh, node.true_energy_kwh
@@ -99,12 +106,18 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.csv:
         sinks.append(CsvSink(arguments.csv))
 
-    simulation = Simulation(build_nodes(config), config.start, config.sample_interval_s,
-                            config.speed, sinks)
+    nodes = build_nodes(config)
+    user = None
+    if arguments.accept > 0:
+        user = SimulatedUser({node.name: node.appliance for node in nodes
+                              if isinstance(node.appliance, ProgramAppliance)}, arguments.accept, config.seed,
+                             log=lambda text: print(text, flush=True))
+    simulation = Simulation(nodes, config.start, config.sample_interval_s, config.speed, sinks, user)
     if arguments.mqtt:
         host, port = arguments.mqtt
         sinks.append(MqttSink(host, port, list(simulation.nodes),
-                              on_command=lambda plug, payload: handle_mqtt_command(simulation, plug, payload)))
+                              on_command=lambda plug, payload: handle_mqtt_command(simulation, plug, payload),
+                              on_suggestion=user.on_suggestion if user else None))
         print(f"publishing to mqtt://{host}:{port}", flush=True)
     signal.signal(signal.SIGTERM, lambda signum, frame: simulation.stop_requested.set())  # docker stop
     try:

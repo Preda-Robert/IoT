@@ -1,0 +1,63 @@
+{
+  "start": "2027-01-04",
+  "weeks": 4,
+  "currency": "RON",
+  "results": {
+    "0.0": {
+      "energy_kwh": 83.04,
+      "cost": 107.65,
+      "cost_of_shiftable_appliances": 39.76,
+      "kwh_per_band": {
+        "night": 11.56,
+        "day": 29.63,
+        "peak": 41.86
+      },
+      "max_15_min_power_w": 2466,
+      "mean_daily_max_power_w": 1341,
+      "runs_offered": 45,
+      "runs_moved": 0
+    },
+    "0.3": {
+      "energy_kwh": 83.05,
+      "cost": 101.41,
+      "cost_of_shiftable_appliances": 33.52,
+      "kwh_per_band": {
+        "night": 18.87,
+        "day": 28.97,
+        "peak": 35.21
+      },
+      "max_15_min_power_w": 2589,
+      "mean_daily_max_power_w": 1386,
+      "runs_offered": 46,
+      "runs_moved": 17
+    },
+    "0.6": {
+      "energy_kwh": 83.05,
+      "cost": 97.52,
+      "cost_of_shiftable_appliances": 29.63,
+      "kwh_per_band": {
+        "night": 23.37,
+        "day": 28.66,
+        "peak": 31.02
+      },
+      "max_15_min_power_w": 2237,
+      "mean_daily_max_power_w": 1424,
+      "runs_offered": 46,
+      "runs_moved": 29
+    },
+    "0.9": {
+      "energy_kwh": 82.58,
+      "cost": 91.89,
+      "cost_of_shiftable_appliances": 24.0,
+      "kwh_per_band": {
+        "night": 28.82,
+        "day": 28.59,
+        "peak": 25.17
+      },
+      "max_15_min_power_w": 2237,
+      "mean_daily_max_power_w": 1431,
+      "runs_offered": 45,
+      "runs_moved": 39
+    }
+  }
+}

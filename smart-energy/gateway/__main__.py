@@ -16,13 +16,17 @@ import uvicorn
 from forecasting.predictor import Forecaster
 
 from .api import create_app
+from scheduling.scheduler import load_scheduling_config
+
 from .forecast import EdgeForecaster
 from .processing import Gateway, Message
 from .quarter_hours import QuarterHours
+from .suggestions import EdgeScheduler
 
 READY_FILE = Path("/tmp/gateway-ready")  # docker health check: subscribed and ready for the plugs
 # The int8-weights model: same accuracy as float32 at half the size (forecasting/README section).
 DEFAULT_MODEL = Path(__file__).resolve().parent.parent / "forecasting" / "models" / "forecaster_int8.tflite"
+DEFAULT_SCHEDULING = Path(__file__).resolve().parent.parent / "config" / "scheduling.json"
 SUBSCRIPTIONS = [("tele/+/SENSOR", 0), ("tele/+/STATE", 0), ("tele/+/LWT", 1), ("downstream/plugs/+/power/set", 1)]
 
 
@@ -54,6 +58,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--http-port", type=int, default=8000, help="port of the REST API (default: 8000)")
     parser.add_argument("--model", type=Path, default=DEFAULT_MODEL,
                         help="TFLite forecasting model; metadata.json must be next to it")
+    parser.add_argument("--scheduling", type=Path, default=DEFAULT_SCHEDULING,
+                        help="tariff and appliances that can wait (default: config/scheduling.json)")
     parser.add_argument("--history-file", type=Path,
                         help="where the 15-minute history is kept across restarts (default: memory only)")
     arguments = parser.parse_args(argv)
@@ -65,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     gateway = Gateway(arguments.window, log=log, quarter_hours=quarter_hours)
     forecaster = EdgeForecaster(gateway, Forecaster(arguments.model, arguments.model.parent / "metadata.json"),
                                 arguments.history_file, log=log)
+    scheduler = EdgeScheduler(load_scheduling_config(arguments.scheduling), log=log)
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="edge-gateway")
 
     def on_connect(client, userdata, flags, reason_code, properties):
@@ -103,11 +110,13 @@ def main(argv: list[str] | None = None) -> int:
             message = forecaster.run_if_due(datetime.now().astimezone())
             if message is not None:
                 publish(message)
+                for suggestion in scheduler.update(forecaster.latest):
+                    publish(suggestion)
 
     threading.Thread(target=report_stats, daemon=True).start()
     threading.Thread(target=run_forecasts, daemon=True).start()
     # Runs until Ctrl+C or docker stop (uvicorn handles both signals).
-    uvicorn.run(create_app(gateway, publish, forecaster), host="0.0.0.0", port=arguments.http_port)
+    uvicorn.run(create_app(gateway, publish, forecaster, scheduler), host="0.0.0.0", port=arguments.http_port)
     stop.set()
     if arguments.history_file:
         gateway.save_quarter_hours(arguments.history_file)

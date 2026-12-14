@@ -5,6 +5,7 @@
     GET  /plugs/{plug}/history?from=&to= per-minute summaries (last 24 h)
     POST /plugs/{plug}/power             {"state": "ON" | "OFF" | "TOGGLE"}
     GET  /forecast                       the latest 24 h forecast of every plug (made every hour)
+    GET  /suggestions                    when to run the appliances that can wait (renewed with every forecast)
 
 Interactive documentation: /docs
 """
@@ -18,6 +19,7 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .forecast import EdgeForecaster
+from .suggestions import EdgeScheduler
 from .processing import Gateway, Message
 
 
@@ -26,7 +28,7 @@ class PowerCommand(BaseModel):
 
 
 def create_app(gateway: Gateway, publish: Callable[[Message], None],
-               forecaster: EdgeForecaster | None = None) -> FastAPI:
+               forecaster: EdgeForecaster | None = None, scheduler: EdgeScheduler | None = None) -> FastAPI:
     app = FastAPI(title="Smart-energy edge gateway")
 
     @app.get("/plugs")
@@ -73,6 +75,13 @@ def create_app(gateway: Gateway, publish: Callable[[Message], None],
         if forecaster.latest is None:
             raise HTTPException(404, f"no forecast yet: needs 7 days of history, has {gateway.history_days():.1f}")
         return forecaster.latest
+
+    @app.get("/suggestions")
+    def suggestions() -> list[dict]:
+        """Per appliance that can wait: the cheaper start and the saving, or `start: null` if none."""
+        if scheduler is None or not scheduler.latest:
+            raise HTTPException(404, "no suggestions yet: they follow the first forecast")
+        return list(scheduler.latest.values())
 
     return app
 

@@ -184,7 +184,11 @@ class ScheduledPhase:
 
 
 class ProgramAppliance(Appliance):
-    """Runs a fixed program (a sequence of phases) whenever its schedule says to start."""
+    """Runs a fixed program (a sequence of phases) whenever its schedule says to start.
+
+    A planned run can be moved to a later start (delay_run), as with a delay-start button: the simulated user
+    does that when following a suggestion (emulator/user.py).
+    """
 
     def __init__(self, name: str, phases: list[Phase], schedule: Habits | HouseholdRuns, seed: int,
                  standby_watts: float = 0.0, standby_power_factor: float = 0.5):
@@ -195,9 +199,11 @@ class ProgramAppliance(Appliance):
         self.standby = Load(standby_watts, standby_power_factor)
         self._noise = random.Random(f"{seed}:{name}:noise")
         self._day_cache: dict[date, list[ScheduledPhase]] = {}
+        self._starts_cache: dict[date, list[datetime]] = {}
+        self._delays: dict[datetime, datetime] = {}   # planned start -> new start
 
     def load_at(self, moment: datetime) -> Load:
-        # A run started late yesterday may still be going after midnight.
+        # A run started late yesterday (or delayed past midnight) may still be going.
         for day in (moment.date(), moment.date() - timedelta(days=1)):
             for scheduled in self.phases_for_day(day):
                 if scheduled.start <= moment < scheduled.end:
@@ -213,23 +219,47 @@ class ProgramAppliance(Appliance):
             self._day_cache[day] = self._plan_day(day)
         return self._day_cache[day]
 
+    def run_starts(self, day: date) -> list[datetime]:
+        """When the household planned this day's runs, before any delay, in time order."""
+        if day not in self._starts_cache:
+            if len(self._starts_cache) >= DAY_CACHE_SIZE:
+                self._starts_cache.pop(next(iter(self._starts_cache)))
+            self._starts_cache[day] = self._planned_starts(day, day_random(self.seed, self.name, day))
+        return self._starts_cache[day]
+
+    def delay_run(self, planned_start: datetime, new_start: datetime) -> None:
+        """Start the run planned at `planned_start` at `new_start` instead."""
+        self._delays[planned_start] = new_start
+        self._day_cache.pop(planned_start.date(), None)
+
+    def _planned_starts(self, day: date, rng: random.Random) -> list[datetime]:
+        midnight = datetime.combine(day, time())
+        return sorted(midnight + timedelta(hours=min(max(hour, 0.0), 23.99))
+                      for hour in self.schedule.start_hours(day, rng))
+
     def _plan_day(self, day: date) -> list[ScheduledPhase]:
         rng = day_random(self.seed, self.name, day)
-        midnight = datetime.combine(day, time())
-        starts = [midnight + timedelta(hours=min(max(hour, 0.0), 23.99))
-                  for hour in self.schedule.start_hours(day, rng)]
+        # Each planned run's phase durations are drawn first, so moving a run does not change how long it takes.
+        runs = []
+        for planned in self._planned_starts(day, rng):
+            minutes = [phase.minutes * max(0.3, 1.0 + rng.gauss(0.0, phase.minutes_jitter)) for phase in self.phases]
+            start = self._delays.get(planned, planned)
+            runs.append((start, start != planned, minutes))
 
         scheduled: list[ScheduledPhase] = []
-        busy_until = midnight
-        for start in sorted(starts):
+        busy_until = datetime.combine(day, time())
+        previous_moved = False
+        for start, moved, minutes in sorted(runs):
             if start < busy_until:
-                continue  # the appliance is still running the previous program
-            for phase in self.phases:
-                minutes = phase.minutes * max(0.3, 1.0 + rng.gauss(0.0, phase.minutes_jitter))
-                end = start + timedelta(minutes=minutes)
+                if not (moved or previous_moved):
+                    continue  # the appliance is still running the previous program
+                start = busy_until  # a moved run is never dropped (nor the one it lands on): it waits its turn
+            for phase, duration in zip(self.phases, minutes):
+                end = start + timedelta(minutes=duration)
                 scheduled.append(ScheduledPhase(start, end, phase))
                 start = end
             busy_until = start
+            previous_moved = moved
         return scheduled
 
 
