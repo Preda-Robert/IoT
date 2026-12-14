@@ -177,10 +177,19 @@ offset, write `+` as `%2B` in the URL or use `Z`.
    | `availability` | `online` (1/0) | `home/<site>/plugs/<plug>/status` |
    | `gateway` | `messages_in`, `bytes_in`, `messages_out`, `bytes_out`, `dropped` | `home/<site>/gateway/stats` |
    | `gateway_status` | `online` (1/0) | `home/<site>/gateway/status` |
+   | `forecast` | `energy_wh` per plug per 15 min, at the quarter-hour it forecasts; tag `issued` = `hourly` (each forecast overwrites the future) or `midnight` (the day-ahead forecast, kept) | `home/<site>/forecast` |
+   | `suggestion` | `active` (1/0), `saving`, `start`, `usual_start`, `currency` | `home/<site>/suggestions/<plug>` |
 
-4. **Grafana** shows them: household power, energy today, plugs online, edge gateway online, stacked power per
-   plug, relay timeline, energy per plug, daily energy (7 days), grid voltage, edge→cloud traffic and its
-   reduction, latest readings.
+   The forecast and suggestion messages are read as text and split into points by a small Starlark script in
+   `telegraf.conf` (one forecast message holds 96 values per plug, which the JSON parser cannot spread over time).
+
+4. **Grafana** shows them on two linked dashboards:
+   - **Smart Home Energy** (the home page, last 24 h): household power, energy today, plugs online, edge gateway
+     online, stacked power per plug, relay timeline, energy per plug, daily energy (7 days), grid voltage,
+     edge→cloud traffic and its reduction, latest readings.
+   - **Forecast & suggestions** (yesterday to tomorrow, since the forecast lies in the future): actual household
+     power against the day-ahead forecast (made at midnight) and the latest forecast; the forecast per plug for
+     the next 24 h; the current schedule suggestions (usual start, suggested start, saving) and their total.
 
 ### How the forecast works (`forecasting/`)
 
@@ -373,7 +382,7 @@ docker compose -f cloud/docker-compose.yml down
 ```
 
 Credentials can be changed by copying `cloud/.env.example` to `cloud/.env`; the household's time zone by copying
-`edge/.env.example` to `edge/.env`. After editing `cloud/grafana/dashboards/smart-energy.json`, run
+`edge/.env.example` to `edge/.env`. After editing a dashboard JSON in `cloud/grafana/dashboards/`, run
 `docker compose restart grafana` in `cloud/`.
 
 ## Run the parts on the host
@@ -418,6 +427,36 @@ python -m gateway --mqtt localhost:1884        # only if the gateway container i
 
 `config/plugs.json` lists the plugs. Appliance types: `fridge`, `washing_machine`, `dishwasher`, `kettle`,
 `tv`, `pc`, `laptop_charger`, `phone_charger`, `air_fryer`, `constant` (`{"name": "heater", "appliance": "constant", "watts": 1000}`). Optional per plug: `"relay_on": false`.
+
+## Metrics
+
+`metrics.py` measures the running system (both stacks up), from `smart-energy/`:
+
+```powershell
+.venv\Scripts\python metrics.py 3      # measure for 3 minutes
+```
+
+Measured on a Windows laptop with Docker Desktop, 9 simulated plugs:
+
+| Metric | Value |
+|---|---|
+| Latency, plug reading -> gateway -> bridge -> cloud broker | median 3.8 ms, 95th percentile 5.2 ms (27 summaries) |
+| Forecast on the gateway, all 9 plugs (TFLite int8, LiteRT) | ~3.5 ms per hour |
+
+| Container | Memory | CPU |
+|---|---|---|
+| edge: mosquitto (house broker) | 1.4 MiB | 0.03 % |
+| edge: gateway (Python, FastAPI, LiteRT, model) | 161 MiB | 0.13 % |
+| edge: emulator (the 9 simulated plugs) | 441 MiB | 0.04 % |
+| cloud: mosquitto | 6.1 MiB | 0.02 % |
+| cloud: telegraf | 31 MiB | 0.05 % |
+| cloud: influxdb | 163 MiB | 0.17 % |
+| cloud: grafana | 91 MiB | 0.83 % |
+
+- The latency is that of the path itself. By design a reading reaches the cloud only inside its minute's
+  summary, so its data arrives up to a minute later; the house sees every reading at once (REST API).
+- The gateway fits easily on a Raspberry Pi (1 GB or more). The emulator stands in for nine separate plugs (on
+  real hardware each runs on its own microcontroller), so its memory says nothing about a device.
 
 ## Test
 

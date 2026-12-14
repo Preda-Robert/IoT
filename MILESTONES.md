@@ -193,9 +193,11 @@ Forecasting (**B**)
   the run really moves. Offline experiment (`python -m scheduling.experiment`, 4 weeks, same household for
   every p): cost -6 % / -9 % / -15 % for p = 0.3 / 0.6 / 0.9 (shiftable appliances -40 % at p = 0.9), the month's
   highest quarter-hour does not rise at p >= 0.6, the average daily highest rises up to 7 %.
-- Open: SARIMA / Prophet comparison, RAM and latency in a 1 CPU / 1 GB container, forecast-vs-actual and the
-  suggestions on the dashboard (both reach the cloud broker but are not stored in InfluxDB yet), longer
-  experiment runs for the report.
+- Dashboard: Telegraf stores the forecast (latest and day-ahead) and the suggestions; a second Grafana dashboard,
+  "Forecast & suggestions" (yesterday to tomorrow), shows actual vs. forecast, the forecast per plug and the
+  current suggestions with their saving.
+- Open: SARIMA / Prophet comparison, RAM and latency in a 1 CPU / 1 GB container, longer experiment runs for the
+  report.
 
 Scheduling (**C**)
 - Shiftable loads: washing machine, dishwasher (optionally EV charger / water heater).

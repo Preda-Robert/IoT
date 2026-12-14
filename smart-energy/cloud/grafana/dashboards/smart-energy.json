@@ -1,7 +1,7 @@
 {
   "uid": "smart-energy",
   "title": "Smart Home Energy",
-  "description": "Simulated Tasmota smart plugs: MQTT -> Telegraf -> InfluxDB -> Grafana",
+  "description": "Simulated Tasmota smart plugs: MQTT -> edge gateway -> Telegraf -> InfluxDB -> Grafana",
   "tags": [
     "iot",
     "energy"
@@ -757,6 +757,14 @@
           }
         }
       ]
+    }
+  ],
+  "links": [
+    {
+      "title": "Forecast & suggestions",
+      "type": "link",
+      "url": "/d/smart-energy-forecast",
+      "icon": "dashboard"
     }
   ]
 }

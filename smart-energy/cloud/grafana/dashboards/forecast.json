@@ -1,0 +1,360 @@
+{
+  "uid": "smart-energy-forecast",
+  "title": "Forecast & suggestions",
+  "description": "Day-ahead forecast and schedule suggestions from the edge gateway",
+  "tags": [
+    "iot",
+    "energy"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-24h",
+    "to": "now+24h"
+  },
+  "schemaVersion": 39,
+  "version": 1,
+  "links": [
+    {
+      "title": "Smart Home Energy",
+      "type": "link",
+      "url": "/d/smart-energy",
+      "icon": "dashboard"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Household power: actual and forecast",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb"
+          },
+          "query": "from(bucket: \"energy\")\n  |> range(start: v.timeRangeStart, stop: now())\n  |> filter(fn: (r) => r._measurement == \"energy\" and r._field == \"power\")\n  |> aggregateWindow(every: 15m, fn: mean, createEmpty: false, timeSrc: \"_start\")\n  |> group()\n  |> aggregateWindow(every: 15m, fn: sum, createEmpty: false, timeSrc: \"_start\")\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"actual\"}))\n  |> group(columns: [\"_field\"])"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb"
+          },
+          "query": "from(bucket: \"energy\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"forecast\" and r.issued == \"midnight\" and r._field == \"energy_wh\")\n  |> aggregateWindow(every: 15m, fn: sum, createEmpty: false, timeSrc: \"_start\")\n  |> group()\n  |> aggregateWindow(every: 15m, fn: sum, createEmpty: false, timeSrc: \"_start\")\n  |> map(fn: (r) => ({_time: r._time, _value: r._value * 4.0, _field: \"day-ahead forecast (made at midnight)\"}))\n  |> group(columns: [\"_field\"])"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb"
+          },
+          "query": "from(bucket: \"energy\")\n  |> range(start: -1h, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"forecast\" and r.issued == \"hourly\" and r._field == \"energy_wh\")\n  |> aggregateWindow(every: 15m, fn: sum, createEmpty: false, timeSrc: \"_start\")\n  |> group()\n  |> aggregateWindow(every: 15m, fn: sum, createEmpty: false, timeSrc: \"_start\")\n  |> map(fn: (r) => ({_time: r._time, _value: r._value * 4.0, _field: \"latest forecast\"}))\n  |> group(columns: [\"_field\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "decimals": 0,
+          "displayName": "${__field.labels._field}",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "actual"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "day-ahead forecast (made at midnight)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "latest forecast"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    4,
+                    6
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "description": "Actual: the plugs' measured power per 15 minutes. Day-ahead: the forecast the gateway made at midnight for the whole day. Latest: the forecast made in the last hour for the next 24 h (renewed every hour)."
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Forecast per plug, next 24 h (latest)",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb"
+          },
+          "query": "from(bucket: \"energy\")\n  |> range(start: now(), stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"forecast\" and r.issued == \"hourly\" and r._field == \"energy_wh\")\n  |> map(fn: (r) => ({r with _value: r._value * 4.0}))\n  |> keep(columns: [\"_time\", \"_value\", \"plug\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "decimals": 0,
+          "displayName": "${__field.labels.plug}",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Schedule suggestions: cheaper start times",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 16,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb"
+          },
+          "query": "import \"strings\"\nfrom(bucket: \"energy\")\n  |> range(start: -2h)\n  |> filter(fn: (r) => r._measurement == \"suggestion\")\n  |> last()\n  |> pivot(rowKey: [\"_time\", \"plug\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group()\n  |> filter(fn: (r) => r.active == 1)\n  |> map(fn: (r) => ({plug: r.plug, usual: strings.substring(v: r.usual_start, start: 11, end: 16), suggested: strings.substring(v: r.start, start: 11, end: 16), saving: r.saving}))\n  |> sort(columns: [\"saving\"], desc: true)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "usual"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "usually starts"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "suggested"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "suggested start"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "saving"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: RON"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "md"
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "plug": 0,
+              "usual": 1,
+              "suggested": 2,
+              "saving": 3
+            }
+          }
+        }
+      ],
+      "description": "From the gateway's latest forecast: when the appliances that can wait would usually run, the cheaper start it suggests, and what that saves."
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Saving if all suggestions are followed",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 19,
+        "w": 8,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb"
+          },
+          "query": "from(bucket: \"energy\")\n  |> range(start: -2h)\n  |> filter(fn: (r) => r._measurement == \"suggestion\" and r._field == \"saving\")\n  |> last()\n  |> group()\n  |> sum()"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: RON",
+          "decimals": 2,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    }
+  ]
+}
