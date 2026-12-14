@@ -1,7 +1,8 @@
 # Smart Home Energy Optimization Assistant
 
 IoT & Edge Computing project 2.10, built with simulated devices only.
-See [../MILESTONES.md](../MILESTONES.md) for the full plan.
+See [../MILESTONES.md](../MILESTONES.md) for the full plan, and [docs/](docs/README.md) for what every file
+and function does.
 
 The layout follows the course's four-layer model: perception (plugs), network (MQTT), edge (gateway in the house),
 application (cloud).
