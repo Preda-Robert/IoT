@@ -16,10 +16,10 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-MAX_PLUG_WATTS = 3680.0         # 16 A x 230 V: the most a household socket can deliver
-VOLTAGE_RANGE = (180.0, 260.0)  # outside this the reading is broken, not the grid
+MAX_PLUG_WATTS = 3680.0
+VOLTAGE_RANGE = (180.0, 260.0)
 COMMANDS = ("ON", "OFF", "TOGGLE")
-HISTORY_S = 24 * 3600           # summaries kept in memory for the REST API; long-term storage is the cloud's job
+HISTORY_S = 24 * 3600
 
 
 @dataclass(frozen=True)
