@@ -1,10 +1,4 @@
-# Cloud side of the smart-energy system: MQTT broker -> Telegraf -> InfluxDB -> Grafana.
-#
-#   docker compose up -d
-#
-# The house's edge broker (../edge) connects to this broker over a bridge and publishes under home/<site>/...
-# Values come from .env when present (see .env.example); the defaults below are for local development only.
-
+# docker compose up -d
 name: smart-energy-cloud
 
 services:

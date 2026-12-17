@@ -1,9 +1,5 @@
-# Edge side of the smart-energy system: what runs in the house, on the Raspberry Pi.
-#
-#   docker compose up -d                       broker + gateway (real plugs publish to port 1884)
-#   docker compose --profile simulator up -d   + the 5 simulated plugs
-#
-# Start the cloud stack (../cloud) first; until it is reachable, the broker queues everything for it.
+# docker compose up -d
+# docker compose --profile simulator up -d
 
 name: smart-energy-edge
 
@@ -16,7 +12,7 @@ services:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto-data:/mosquitto/data
     extra_hosts:
-      - "host.docker.internal:host-gateway"  # reach the cloud broker on this machine (also on Linux)
+      - "host.docker.internal:host-gateway" # reach the cloud broker on this machine
     healthcheck:
       test: ["CMD", "mosquitto_sub", "-t", "$$SYS/broker/uptime", "-C", "1", "-W", "3"]
       interval: 5s
@@ -31,7 +27,7 @@ services:
     ports:
       - "8000:8000"  # REST API, docs at http://localhost:8000/docs
     environment:
-      TZ: ${TZ:-Europe/Bucharest}  # REST API times without UTC offset are in this zone
+      TZ: ${TZ:-Europe/Bucharest}
     depends_on:
       mosquitto:
         condition: service_healthy
@@ -47,7 +43,7 @@ services:
     build: ..
     depends_on:
       gateway:
-        condition: service_healthy  # the gateway must be subscribed before the 24 h backfill starts
+        condition: service_healthy
     environment:
       TZ: ${TZ:-Europe/Bucharest}
     restart: unless-stopped
