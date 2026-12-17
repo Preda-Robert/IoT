@@ -44,7 +44,7 @@ class Reading:
     today_kwh: float
     yesterday_kwh: float
     total_kwh: float
-    true_power: float  # simulation ground truth, never part of the published payload
+    true_power: float  # simulation ground truth
 
     @property
     def sensor_topic(self) -> str:

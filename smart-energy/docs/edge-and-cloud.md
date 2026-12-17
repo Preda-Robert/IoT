@@ -130,7 +130,6 @@ Dashboard `smart-energy`, last 24 h, refreshed every 10 s. Each panel is one Flu
 | Relay state | `relay.on` per plug as an on/off timeline |
 | Energy today per plug | last `today` counter per plug, as bars |
 | Daily energy per plug (last 7 days) | the highest `today` value of each day per plug (= that day's total), in the household's time zone |
-| Grid voltage | `voltage` per plug (zero readings left out) |
 | Edge -> cloud traffic | `bytes_in` (from the plugs) and `bytes_out` (to the cloud) of the gateway over time |
 | Traffic reduction at the edge | total `bytes_in` / total `bytes_out` in the time range (how many times less data reaches the cloud) |
 | Latest readings | table: the last power, voltage, current, power factor and energy counters of every plug |

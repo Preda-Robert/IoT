@@ -149,7 +149,7 @@ offset, write `+` as `%2B` in the URL or use `Z`.
    | `gateway_status` | `online` (1/0) | `home/<site>/gateway/status` |
 
 4. **Grafana** shows them: household power, energy today, plugs online, edge gateway online, stacked power per
-   plug, relay timeline, energy per plug, daily energy (7 days), grid voltage, edge→cloud traffic and its
+   plug, relay timeline, energy per plug, daily energy (7 days), edge→cloud traffic and its
    reduction, latest readings.
 
 ## Run it
